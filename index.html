@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Retro Tetris</title>
+<style>
+body {
+background-color: #1a1a1a;
+color: #fff;
+font-family: 'Courier New', Courier, monospace;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+height: 100vh;
+margin: 0;
+overflow: hidden;
+}
+
+h1 {
+margin-bottom: 10px;
+text-shadow: 0 0 10px #00f0ff;
+}
+
+#game-container {
+display: flex;
+background-color: #000;
+padding: 20px;
+border: 4px solid #333;
+border-radius: 10px;
+box-shadow: 0 0 20px rgba(0, 0, 0, 0.8);
+}
+
+#playfield {
+border: 2px solid #555;
+background-color: #111;
+}
+
+#sidebar {
+margin-left: 20px;
+display: flex;
+flex-direction: column;
+justify-content: space-between;
+width: 150px;
+}
+
+.info-box {
+background-color: #222;
+border: 2px solid #444;
+padding: 10px;
+text-align: center;
+border-radius: 5px;
+margin-bottom: 15px;
+}
+
+.info-label {
+font-size: 12px;
+color: #888;
+margin-bottom: 5px;
+text-transform: uppercase;
+}
+
+.info-value {
+font-size: 24px;
+font-weight: bold;
+color: #00f0ff;
+}
+
+#next-preview {
+border: 2px solid #555;
+background-color: #111;
+margin-top: 5px;
+}
+
+#controls-hint {
+font-size: 11px;
+color: #666;
+text-align: left;
+line-height: 1.4;
+}
+
+#start-btn {
+background-color: #00f0ff;
+color: #000;
+border: none;
+padding: 10px;
+font-weight: bold;
+cursor: pointer;
+font-family: inherit;
+font-size: 16px;
+border-radius: 5px;
+transition: all 0.2s;
+}
+
+#start-btn:hover {
+background-color: #fff;
+box-shadow: 0 0 10px #00f0ff;
+}
+</style>
+</head>
+<body>
+
+<h1>TETRIS</h1>
+
+<div id="game-container">
+<!-- 메인 게임판 (10x20 블록) -->
+<canvas id="playfield" width="240" height="480"></canvas>
+
+<!-- 우측 사이드바 정보창 -->
+<div id="sidebar">
+<div>
+<div class="info-box">
+<div class="info-label">Score</div>
+<div id="score" class="info-value">0</div>
+</div>
+
+<div class="info-box">
+<div class="info-label">Level</div>
+<div id="level" class="info-value">1</div>
+</div>
+
+<div class="info-box">
+<div class="info-label">Next</div>
+<canvas id="next-preview" width="96" height="96"></canvas>
+</div>
+</div>
+
+<button id="start-btn" onclick="startGame()">START GAME</button>
+
+<div id="controls-hint">
+<b>[조작법]</b><br>
+← → : 이동<br>
+↑ : 회전<br>
+↓ : 소프트 드롭<br>
+Space : 하드 드롭
+</div>
+</div>
+</div>
+
+<script>
+const canvas = document.getElementById('playfield');
+const context = canvas.getContext('2d');
+const grid = 24;
+
+const nextCanvas = document.getElementById('next-preview');
+const nextContext = nextCanvas.getContext('2d');
+
+// 테트로미노(블록) 모양 정의
+const tetrominos = {
+'I': [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+'J': [[1,0,0],[1,1,1],[0,0,0]],
+'L': [[0,0,1],[1,1,1],[0,0,0]],
+'O': [[1,1],[1,1]],
+'S': [[0,1,1],[1,1,0],[0,0,0]],
+'Z': [[1,1,0],[0,1,1],[0,0,0]],
+'T': [[0,1,0],[1,1,1],[0,0,0]]
+};
+
+// 블록별 색상
+const colors = {
+'I': '#00f0ff', 'O': '#ffe600', 'T': '#a000ff',
+'S': '#00ff00', 'Z': '#ff0000', 'J': '#0000ff', 'L': '#ffa500'
+};
+
+let playfield = Array.from({length: 20}, () => Array(10).fill(0));
+let score = 0;
+let level = 1;
+let gameOver = true;
+
+let rAF = null;
+let dropCounter = 0;
+let dropInterval = 1000; // 초기 속도 (1초)
+let lastTime = 0;
+let levelTimer = null;
+
+// 현재 블록 및 다음 블록 데이터
+let currentPiece = null;
+let nextPiece = null;
+
+// --- 오디오 시스템 (Web Audio API 오리지널 BGM) ---
+let audioCtx = null;
+let bgmInterval = null;
+
+const originalBGM = [
+"E5", "B4", "C5", "D5", "C5", "B4", "A4", "A4", "C5", "E5", "D5", "C5", "B4", "C5", "D5", "E5",
+"C5", "A4", "A4", "pause", "D5", "F5", "A5", "G5", "F5", "E5", "C5", "E5", "D5", "C5", "B4", "B4",
+"C5", "D5", "E5", "C5", "A4", "A4"
+ ];
+const noteDurations = [
+4, 2, 2, 4, 2, 2, 4, 2, 2, 4, 2, 2, 6, 2, 4, 4,
+4, 4, 4, 4, 6, 2, 4, 2, 2, 6, 2, 4, 2, 2, 4, 2,
+2, 4, 4, 4, 4, 4
+ ];
+const frequencies = {
+"A4": 440.00, "B4": 493.88, "C5": 523.25, "D5": 587.33,
+"E5": 659.25, "F5": 698.46, "G5": 783.99, "A5": 880.00
+};
+
+function playTone(freq, duration) {
+if (!audioCtx || gameOver) return;
+let osc = audioCtx.createOscillator();
+let gain = audioCtx.createGain();
+osc.type = 'triangle'; // 레트로한 느낌을 주는 삼각파
+osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+gain.gain.setValueAtTime(0.05, audioCtx.currentTime); // 볼륨 작게 조절
+gain.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration);
+osc.connect(gain);
+gain.connect(audioCtx.destination);
+osc.start();
+osc.stop(audioCtx.currentTime + duration);
+}
+
+function playBGM() {
+let noteIdx = 0;
+function nextNote() {
+if (gameOver) return;
+let note = originalBGM[noteIdx];
+let duration = noteDurations[noteIdx] * 0.12; // 템포 조절
+
+if (note !== "pause" && frequencies[note]) {
+playTone(frequencies[note], duration);
+}
+
+noteIdx = (noteIdx + 1) % originalBGM.length;
+bgmInterval = setTimeout(nextNote, duration * 1000);
+}
+nextNote();
+}
+
+// --- 게임 로직 ---
+function createPiece(type) {
+return {
+matrix: tetrominos[type],
+color: colors[type],
+type: type,
+row: type === 'I' ? -1 : 0,
+col: Math.floor((10 - tetrominos[type][0].length) / 2)
+};
+}
+
+function getRandomPiece() {
+const types = ['I','J','L','O','S','Z','T'];
+const randomType = types[Math.floor(Math.random() * types.length)];
+return createPiece(randomType);
+}
+
+function initGame() {
+playfield = Array.from({length: 20}, () => Array(10).fill(0));
+score = 0;
+level = 1;
+dropInterval = 1000;
+document.getElementById('score').innerText = score;
+document.getElementById('level').innerText = level;
+
+nextPiece = getRandomPiece();
+spawnPiece();
+}
+
+function spawnPiece() {
+currentPiece = nextPiece;
+nextPiece = getRandomPiece();
+drawPreview();
+
+if (!isValidMove(currentPiece.matrix, currentPiece.row, currentPiece.col)) {
+endGame();
+}
+}
+
+function drawPreview() {
+nextContext.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+const matrix = nextPiece.matrix;
+const size = matrix.length;
+
+// 프리뷰 중앙 정렬을 위한 오프셋 계산
+const offsetX = (nextCanvas.width - size * grid) / 2;
+const offsetY = (nextCanvas.height - size * grid) / 2;
+
+nextContext.fillStyle = nextPiece.color;
+for (let r = 0; r < size; r++) {
+for (let c = 0; c < size; c++) {
+if (matrix[r][c]) {
+nextContext.fillRect(offsetX + c * grid, offsetY + r * grid, grid - 1, grid - 1);
+}
+}
+}
+}
+
+function isValidMove(matrix, cellRow, cellCol) {
+for (let r = 0; r < matrix.length; r++) {
+for (let c = 0; c < matrix[r].length; c++) {
+if (matrix[r][c]) {
+let nextRow = cellRow + r;
+let nextCol = cellCol + c;
+if (nextCol < 0 || nextCol >= 10 || nextRow >= 20) return false;
+if (nextRow >= 0 && playfield[nextRow][nextCol]) return false;
+}
+}
+}
+return true;
+}
+
+function lockPiece() {
+for (let r = 0; r < currentPiece.matrix.length; r++) {
+for (let c = 0; c < currentPiece.matrix[r].length; c++) {
+if (currentPiece.matrix[r][c]) {
+if (currentPiece.row + r < 0) return endGame();
+playfield[currentPiece.row + r][currentPiece.col + c] = currentPiece.color;
+}
+}
+}
+clearLines();
+spawnPiece();
+}
+
+function clearLines() {
+let linesCleared = 0;
+for (let r = 20 - 1; r >= 0; r--) {
+if (playfield[r].every(cell => cell !== 0)) {
+playfield.splice(r, 1);
+playfield.unshift(Array(10).fill(0));
+linesCleared++;
+r++; // 줄이 내려왔으므로 현재 행을 다시 검사
+}
+}
+if (linesCleared > 0) {
+// 한 번에 많은 줄을 깰수록 고득점
+const lineScores = [0, 100, 300, 500, 800];
+score += lineScores[linesCleared] * level;
+document.getElementById('score').innerText = score;
+}
+}
+
+function rotate(matrix) {
+const N = matrix.length;
+const result = Array.from({length: N}, () => Array(N).fill(0));
+for (let r = 0; r < N; r++) {
+for (let c = 0; c < N; c++) {
+result[c][N - 1 - r] = matrix[r][c];
+}
+}
+return result;
+}
+
+function drop() {
+currentPiece.row++;
+if (!isValidMove(currentPiece.matrix, currentPiece.row, currentPiece.col)) {
+currentPiece.row--;
+lockPiece();
+}
+dropCounter = 0;
+}
+
+// --- 루프 및 렌더링 ---
+function update(time = 0) {
+if (gameOver) return;
+const deltaTime = time - lastTime;
+lastTime = time;
+
+dropCounter += deltaTime;
+if (dropCounter > dropInterval) {
+drop();
+}
+
+draw();
+rAF = requestAnimationFrame(update);
+}
+
+function draw() {
+context.clearRect(0, 0, canvas.width, canvas.height);
+
+// 쌓인 블록 그리기
+for (let r = 0; r < 20; r++) {
+for (let c = 0; c < 10; c++) {
+if (playfield[r][c]) {
+context.fillStyle = playfield[r][c];
+context.fillRect(c * grid, r * grid, grid - 1, grid - 1);
+}
+}
+}
+
+// 현재 조종 중인 블록 그리기
+if (currentPiece) {
+context.fillStyle = currentPiece.color;
+for (let r = 0; r < currentPiece.matrix.length; r++) {
+for (let c = 0; c < currentPiece.matrix[r].length; c++) {
+if (currentPiece.matrix[r][c]) {
+context.fillRect((currentPiece.col + c) * grid, (currentPiece.row + r) * grid, grid - 1, grid - 1);
+}
+}
+}
+}
+}
+
+// --- 시스템 트리거 (레벨업 및 게임 상태) ---
+function startLevelTimer() {
+levelTimer = setInterval(() => {
+if (gameOver) return;
+level++;
+document.getElementById('level').innerText = level;
+// 레벨이 올라갈수록 속도가 빨라짐 (최소 속도 100ms 제한)
+dropInterval = Math.max(100, 1000 - (level - 1) * 90);
+}, 10 * 1000); // 정확히 10초마다 실행
+}
+
+function startGame() {
+if (!gameOver) return; // 이미 진행 중이면 무시
+
+// 브라우저 오디오 보안 정책 우회 활성화
+if (!audioCtx) {
+audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+if (audioCtx.state === 'suspended') {
+audioCtx.resume();
+}
+
+gameOver = false;
+document.getElementById('start-btn').disabled = true;
+document.getElementById('start-btn').innerText = "PLAYING...";
+
+initGame();
+startLevelTimer();
+playBGM();
+
+lastTime = performance.now();
+rAF = requestAnimationFrame(update);
+}
+
+function endGame() {
+gameOver = true;
+cancelAnimationFrame(rAF);
+clearInterval(levelTimer);
+clearTimeout(bgmInterval);
+
+document.getElementById('start-btn').disabled = false;
+document.getElementById('start-btn').innerText = "RESTART";
+
+context.fillStyle = 'rgba(0,0,0,0.75)';
+context.fillRect(0, 0, canvas.width, canvas.height);
+context.fillStyle = 'red';
+context.font = '24px monospace';
+context.textAlign = 'center';
+context.fillText('GAME OVER', canvas.width / 2, canvas.height / 2);
+}
+
+// 키보드 컨트롤 조작
+document.addEventListener('keydown', e => {
+if (gameOver) return;
+
+if (e.key === 'ArrowLeft') {
+currentPiece.col--;
+if (!isValidMove(currentPiece.matrix, currentPiece.row, currentPiece.col)) currentPiece.col++;
+}
+if (e.key === 'ArrowRight') {
+currentPiece.col++;
+if (!isValidMove(currentPiece.matrix, currentPiece.row, currentPiece.col)) currentPiece.col--;
+}
+if (e.key === 'ArrowDown') {
+drop();
+}
+if (e.key === 'ArrowUp') {
+const rotated = rotate(currentPiece.matrix);
+if (isValidMove(rotated, currentPiece.row, currentPiece.col)) {
+currentPiece.matrix = rotated;
+}
+}
+if (e.key === ' ') { // 스페이스바: 하드 드롭
+e.preventDefault(); // 스크롤 방지
+while (isValidMove(currentPiece.matrix, currentPiece.row + 1, currentPiece.col)) {
+currentPiece.row++;
+}
+lockPiece();
+}
+});
+</script>
+</body>
+</html>
